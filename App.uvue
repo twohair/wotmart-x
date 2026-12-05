@@ -1,0 +1,26 @@
+<script setup lang="ts">
+onLaunch(() => {
+  // 无人驿站 24H 应用初始化
+})
+
+onAppShow(() => {
+  // 前台恢复
+})
+
+onAppHide(() => {
+  // 退入后台
+})
+</script>
+
+<style>
+.sy-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.sy-col {
+  display: flex;
+  flex-direction: column;
+}
+</style>

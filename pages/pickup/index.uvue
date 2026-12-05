@@ -1,0 +1,298 @@
+<template>
+  <AppShell :title="m.pickup.navTitle" left-arrow>
+    <scroll-view direction="vertical" class="page-scroll">
+      <view class="page-body">
+        <view v-if="!currentOrder" class="empty-box">
+          <wd-empty :tip="m.pickup.notFound">
+            <template #bottom>
+              <view class="empty-action">
+                <wd-button type="primary" :text="m.pickup.viewOrdersBtn" @click="goOrders" />
+              </view>
+            </template>
+          </wd-empty>
+        </view>
+
+        <template v-else>
+          <!-- 取餐进度 Steps -->
+          <view class="panel-card" :class="appStore.isDark ? 'card--dark' : ''">
+            <view class="pickup-head">
+              <text class="pickup-head__title" :class="appStore.isDark ? 'text-main--dark' : ''">
+                {{ currentOrder.storeName }}
+              </text>
+              <wd-tag type="warning" variant="light">{{ getOrderStatusLabel(currentOrder.status, locale) }}</wd-tag>
+            </view>
+
+            <wd-steps :active="stepIndex">
+              <wd-step :title="m.pickup.step1Title" :description="m.pickup.step1Desc" />
+              <wd-step :title="m.pickup.step2Title" :description="m.pickup.step2Desc" />
+              <wd-step :title="m.pickup.step3Title" :description="`${currentOrder.lockerCode} ${m.pickup.step3DescSuffix}`" />
+              <wd-step :title="m.pickup.step4Title" :description="m.pickup.step4Desc" />
+            </wd-steps>
+          </view>
+
+          <!-- 双码核销区 -->
+          <view class="panel-card code-card" :class="appStore.isDark ? 'card--dark' : ''">
+            <text class="code-card__label" :class="appStore.isDark ? 'text-muted--dark' : ''">{{ m.pickup.codeHeader }}</text>
+            <text class="code-card__number">{{ currentOrder.pickupCode }} · {{ currentOrder.lockerCode }}</text>
+
+            <view class="code-card__qr">
+              <wd-qr-code :text="`WOTMART://PICKUP/${currentOrder.id}/${currentOrder.pickupCode}`" :size="140" />
+            </view>
+            <view class="code-card__bar">
+              <wd-bar-code :value="currentOrder.pickupCode" :width="220" :height="56" />
+            </view>
+
+            <view v-if="cabinetDoorOpened" class="door-countdown">
+              <text class="door-countdown__text">{{ currentOrder.lockerCode }} {{ m.pickup.doorOpenedTip }}</text>
+              <wd-count-down :time="30000" format="mm:ss" />
+            </view>
+          </view>
+
+          <!-- 操作按钮区 -->
+          <view class="action-group">
+            <wd-button
+              v-if="currentOrder.status === 'preparing'"
+              type="warning"
+              block
+              :loading="working"
+              :text="m.pickup.simulateReadyBtn"
+              custom-class="action-btn"
+              @click="handleSimulateReady"
+            />
+
+            <wd-button
+              v-if="currentOrder.status === 'ready_pickup'"
+              type="primary"
+              block
+              :loading="working"
+              :text="`${m.pickup.openLockerPrefix}${currentOrder.lockerCode}${m.pickup.openLockerSuffix}`"
+              custom-class="action-btn"
+              @click="handleOpenLocker"
+            />
+
+            <wd-button
+              variant="plain"
+              block
+              :text="m.pickup.detailBtn"
+              @click="goOrderDetail(currentOrder.id)"
+            />
+          </view>
+        </template>
+      </view>
+    </scroll-view>
+
+    <wd-toast />
+    <wd-dialog />
+  </AppShell>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useDialog, useToast } from '@wot-ui/x'
+import AppShell from '@/components/AppShell.vue'
+import { useI18n } from '@/locales'
+import { useAppStore } from '@/stores/app'
+import { useOrderStore } from '@/stores/order'
+import type { OrderRecord } from '@/types/retail'
+import { getOrderStatusLabel } from '@/utils/format'
+
+const appStore = useAppStore()
+const orderStore = useOrderStore()
+const { m, locale } = useI18n()
+const toast = useToast()
+const dialog = useDialog()
+
+const targetOrderId = ref<string>('')
+const working = ref<boolean>(false)
+const cabinetDoorOpened = ref<boolean>(false)
+
+const currentOrder = computed<OrderRecord | null>(() => {
+  if (targetOrderId.value) {
+    return orderStore.getOrderById(targetOrderId.value) ?? orderStore.activeOrder
+  }
+  return orderStore.activeOrder
+})
+
+const stepIndex = computed<number>(() => {
+  const status = currentOrder.value?.status
+  if (status === 'preparing') return 1
+  if (status === 'ready_pickup') return 2
+  if (status === 'completed') return 3
+  return 0
+})
+
+async function handleSimulateReady(): Promise<void> {
+  if (!currentOrder.value || working.value) return
+  working.value = true
+  try {
+    await orderStore.advanceOrder(currentOrder.value.id)
+    toast.success(`${currentOrder.value.lockerCode}`)
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : 'Failed')
+  } finally {
+    working.value = false
+  }
+}
+
+function handleOpenLocker(): void {
+  if (!currentOrder.value || working.value) return
+  const order = currentOrder.value
+  void dialog
+    .confirm({
+      title: `${order.lockerCode}`,
+      msg: locale.value === 'en-US'
+        ? 'Confirm you are at the locker to unlock and collect your items?'
+        : '请确认您已在门店柜机前，柜门开启后请及时取出餐品。',
+    })
+    .then(async () => {
+      cabinetDoorOpened.value = true
+      working.value = true
+      try {
+        await orderStore.advanceOrder(order.id)
+        toast.success(locale.value === 'en-US' ? 'Pickup completed' : '取餐核销完成')
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Failed')
+      } finally {
+        working.value = false
+      }
+    })
+    .catch(() => {})
+}
+
+function goOrderDetail(orderId: string): void {
+  uni.navigateTo({ url: `/pages/order-detail/index?orderId=${orderId}` })
+}
+
+function goOrders(): void {
+  appStore.setActiveTab('orders')
+  uni.reLaunch({ url: '/pages/index/index' })
+}
+
+onLoad((query) => {
+  if (query?.orderId) {
+    targetOrderId.value = query.orderId
+    orderStore.setActiveOrderId(query.orderId)
+  }
+})
+
+onMounted(() => {
+  void orderStore.loadOrders()
+})
+</script>
+
+<style lang="scss" scoped>
+.page-scroll {
+  flex: 1;
+  height: 0;
+}
+
+.page-body {
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+}
+
+.empty-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 40px 16px;
+}
+
+.empty-action {
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  margin-top: 12px;
+}
+
+.panel-card {
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+  border-radius: 14px;
+  background-color: #ffffff;
+  margin-bottom: 12px;
+}
+
+.card--dark {
+  background-color: #16201e;
+}
+
+.pickup-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.pickup-head__title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #14201e;
+  flex: 1;
+  margin-right: 8px;
+}
+
+.code-card {
+  align-items: center;
+}
+
+.code-card__label {
+  font-size: 12px;
+  color: #5c6f6b;
+  margin-bottom: 4px;
+}
+
+.code-card__number {
+  font-size: 26px;
+  font-weight: 800;
+  color: #0f766e;
+  margin-bottom: 12px;
+}
+
+.code-card__qr {
+  padding: 10px;
+  border-radius: 12px;
+  background-color: #ffffff;
+  margin-bottom: 10px;
+}
+
+.code-card__bar {
+  padding: 6px;
+  border-radius: 8px;
+  background-color: #ffffff;
+}
+
+.door-countdown {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.door-countdown__text {
+  font-size: 12px;
+  font-weight: 600;
+  color: #d97706;
+  margin-right: 4px;
+}
+
+.action-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.action-btn {
+  margin-bottom: 10px;
+}
+
+.text-main--dark {
+  color: #edf2f0;
+}
+
+.text-muted--dark {
+  color: #9caea9;
+}
+</style>

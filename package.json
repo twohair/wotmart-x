@@ -1,0 +1,38 @@
+{
+  "name": "wotmart-x",
+  "version": "1.0.0",
+  "private": true,
+  "description": "无人驿站 · WotMart 24H 新零售点单与无人门店全链路 uni-app x 应用",
+  "type": "module",
+  "scripts": {
+    "lint": "eslint . --ext .ts,.vue,.uvue --ignore-pattern unpackage",
+    "lint:fix": "eslint . --ext .ts,.vue,.uvue --ignore-pattern unpackage --fix",
+    "type-check": "vue-tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --config vitest.config.ts"
+  },
+  "dependencies": {
+    "@wot-ui/x": "^2.5.0",
+    "pinia": "^2.3.1",
+    "vue": "~3.4.38"
+  },
+  "devDependencies": {
+    "@dcloudio/types": "^3.4.12",
+    "@dcloudio/uni-app": "3.0.0-4080720251210001",
+    "@dcloudio/uni-cli-shared": "3.0.0-4080720251210001",
+    "@eslint/js": "^9.39.1",
+    "@types/node": "^22.10.2",
+    "@uni-helper/uni-types": "1.0.0-alpha.7",
+    "@vitejs/plugin-vue": "^5.2.3",
+    "@vue/test-utils": "^2.4.6",
+    "eslint": "^9.39.1",
+    "eslint-plugin-vue": "^9.33.0",
+    "jsdom": "^26.0.0",
+    "sass": "^1.98.0",
+    "typescript": "~5.6.3",
+    "typescript-eslint": "^8.46.0",
+    "vite": "^5.4.19",
+    "vitest": "^1.6.0",
+    "vue-eslint-parser": "^9.4.3",
+    "vue-tsc": "~2.0.29"
+  }
+}

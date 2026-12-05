@@ -1,0 +1,358 @@
+<template>
+  <AppShell :title="m.scan.navTitle" left-arrow>
+    <scroll-view direction="vertical" class="page-scroll">
+      <view class="page-body">
+        <!-- 动态门禁码卡片 -->
+        <view class="gate-card" :class="appStore.isDark ? 'card--dark' : ''">
+          <view class="gate-card__head">
+            <text class="gate-card__title" :class="appStore.isDark ? 'text-main--dark' : ''">
+              {{ catalogStore.currentStore?.name || '无人驿站 24H' }}
+            </text>
+            <wd-tag :type="doorTagType" variant="light">{{ doorStatusText }}</wd-tag>
+          </view>
+
+          <text class="gate-card__notice" :class="appStore.isDark ? 'text-muted--dark' : ''">
+            {{ cabinetStore.lockerNotice }}
+          </text>
+
+          <view class="qr-box">
+            <wd-qr-code :text="cabinetStore.gateQrPayload" :size="150" />
+            <view class="qr-box__timer">
+              <text class="qr-box__timer-label">{{ m.scan.refreshTimerLabel }}</text>
+              <wd-count-down :time="60000" format="mm:ss" @finish="handleQrRefresh" />
+            </view>
+          </view>
+
+          <view class="gate-actions">
+            <wd-button
+              v-if="cabinetStore.doorState === 'locked' || cabinetStore.doorState === 'settled'"
+              type="primary"
+              block
+              :text="m.scan.unlockBtn"
+              @click="handleUnlock"
+            />
+            <wd-button
+              v-else-if="cabinetStore.doorState === 'unlocked'"
+              type="warning"
+              block
+              :loading="settling"
+              :text="cabinetStore.pickedCount > 0 ? `${m.scan.closeWithPay}（${formatYuan(cabinetStore.pickedTotalCents)}）` : m.scan.closeEmpty"
+              @click="handleCloseDoor"
+            />
+          </view>
+        </view>
+
+        <!-- RFID 实时感知货柜商品 -->
+        <view class="cabinet-card" :class="appStore.isDark ? 'card--dark' : ''">
+          <view class="cabinet-card__head">
+            <text class="cabinet-card__title" :class="appStore.isDark ? 'text-main--dark' : ''">{{ m.scan.rfidTitle }}</text>
+            <text class="cabinet-card__sub">{{ m.scan.pickedPrefix }} {{ cabinetStore.pickedCount }}</text>
+          </view>
+
+          <view
+            v-for="sku in cabinetProducts"
+            :key="sku.id"
+            class="rfid-row"
+            :class="appStore.isDark ? 'rfid-row--dark' : ''"
+          >
+            <view class="rfid-row__info">
+              <text class="rfid-row__name" :class="appStore.isDark ? 'text-main--dark' : ''">
+                [{{ sku.slotCode }}] {{ sku.name }}
+              </text>
+              <text class="rfid-row__price">
+                {{ formatYuan(sku.priceCents) }} · {{ m.home.leftStockPrefix }} {{ sku.stock }}
+              </text>
+            </view>
+
+            <view class="rfid-row__ops">
+              <wd-button
+                v-if="getPickedQty(sku.id) > 0"
+                size="mini"
+                variant="plain"
+                :text="m.scan.putBackBtn"
+                custom-class="rfid-btn"
+                @click="cabinetStore.returnCabinetProduct(sku.id)"
+              />
+              <wd-button
+                size="mini"
+                type="primary"
+                :disabled="cabinetStore.doorState !== 'unlocked' || sku.stock <= 0"
+                :text="m.scan.takeBtn"
+                @click="handlePickItem(sku)"
+              />
+            </view>
+          </view>
+        </view>
+
+        <!-- 当前已拿取识别清单 -->
+        <view v-if="cabinetStore.pickedItems.length > 0" class="cabinet-card" :class="appStore.isDark ? 'card--dark' : ''">
+          <text class="cabinet-card__title" :class="appStore.isDark ? 'text-main--dark' : ''">{{ m.scan.rfidListTitle }}</text>
+          <view v-for="picked in cabinetStore.pickedItems" :key="picked.productId" class="picked-line">
+            <text class="picked-line__name" :class="appStore.isDark ? 'text-main--dark' : ''">
+              {{ picked.name }} × {{ picked.quantity }}
+            </text>
+            <text class="picked-line__price">{{ formatYuan(picked.unitPriceCents * picked.quantity) }}</text>
+          </view>
+        </view>
+      </view>
+    </scroll-view>
+
+    <wd-toast />
+  </AppShell>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useToast, type TagType } from '@wot-ui/x'
+import AppShell from '@/components/AppShell.vue'
+import { useI18n } from '@/locales'
+import { useAppStore } from '@/stores/app'
+import { useCabinetStore } from '@/stores/cabinet'
+import { useOrderStore } from '@/stores/order'
+import { useStoreCatalogStore } from '@/stores/store'
+import type { ProductItem } from '@/types/retail'
+import { formatYuan } from '@/utils/format'
+
+const appStore = useAppStore()
+const catalogStore = useStoreCatalogStore()
+const cabinetStore = useCabinetStore()
+const orderStore = useOrderStore()
+const { m } = useI18n()
+const toast = useToast()
+
+const settling = ref<boolean>(false)
+
+const cabinetProducts = computed<ProductItem[]>(() => {
+  return catalogStore.products.filter((item) => item.mode === 'cabinet')
+})
+
+const doorStatusText = computed<string>(() => {
+  switch (cabinetStore.doorState) {
+    case 'locked':
+      return m.value.scan.doorLocked
+    case 'unlocked':
+      return m.value.scan.doorUnlocked
+    case 'scanning':
+      return m.value.scan.doorScanning
+    case 'settled':
+      return m.value.scan.doorSettled
+    default:
+      return m.value.scan.doorLocked
+  }
+})
+
+const doorTagType = computed<TagType>(() => {
+  if (cabinetStore.doorState === 'unlocked') return 'warning'
+  if (cabinetStore.doorState === 'settled') return 'success'
+  return 'primary'
+})
+
+function getPickedQty(productId: string): number {
+  return cabinetStore.pickedItems.find((i) => i.productId === productId)?.quantity ?? 0
+}
+
+function handleQrRefresh(): void {
+  cabinetStore.refreshGateToken()
+}
+
+function handleUnlock(): void {
+  cabinetStore.unlockDoor()
+  toast.success(m.value.scan.doorUnlocked)
+}
+
+function handlePickItem(product: ProductItem): void {
+  const res = cabinetStore.pickCabinetProduct(catalogStore.currentStoreId, product)
+  if (!res.ok) {
+    toast.warning(res.message || 'Failed')
+  }
+}
+
+async function handleCloseDoor(): Promise<void> {
+  cabinetStore.closeDoorAndScan()
+  if (cabinetStore.pickedItems.length === 0) {
+    toast.info(m.value.scan.doorLocked)
+    return
+  }
+
+  settling.value = true
+  try {
+    const order = await orderStore.placeOrder({
+      storeId: catalogStore.currentStoreId,
+      storeName: catalogStore.currentStore?.name || '无人驿站 24H',
+      fulfillmentMode: 'smart_cabinet',
+      paymentMethod: 'balance',
+      pickupTimeLabel: 'Instant RFID Grab',
+      couponId: null,
+      usePoints: false,
+      items: cabinetStore.pickedItems,
+    })
+    cabinetStore.markSettled()
+    toast.success(`${m.value.scan.doorSettled} ${formatYuan(order.payableCents)}`)
+    uni.navigateTo({ url: `/pages/order-detail/index?orderId=${order.id}` })
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : 'Settlement failed')
+    cabinetStore.unlockDoor()
+  } finally {
+    settling.value = false
+  }
+}
+
+onMounted(() => {
+  void catalogStore.loadCatalog()
+})
+</script>
+
+<style lang="scss" scoped>
+.page-scroll {
+  flex: 1;
+  height: 0;
+}
+
+.page-body {
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+}
+
+.gate-card,
+.cabinet-card {
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+  border-radius: 14px;
+  background-color: #ffffff;
+  margin-bottom: 12px;
+}
+
+.card--dark {
+  background-color: #16201e;
+}
+
+.gate-card__head,
+.cabinet-card__head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.gate-card__title,
+.cabinet-card__title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #14201e;
+}
+
+.cabinet-card__sub {
+  font-size: 12px;
+  font-weight: 600;
+  color: #0f766e;
+}
+
+.gate-card__notice {
+  font-size: 12px;
+  line-height: 18px;
+  color: #5c6f6b;
+  margin-bottom: 12px;
+}
+
+.qr-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 12px;
+  border-radius: 12px;
+  background-color: #f8faf9;
+  margin-bottom: 12px;
+}
+
+.qr-box__timer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.qr-box__timer-label {
+  font-size: 12px;
+  color: #5c6f6b;
+}
+
+.gate-actions {
+  display: flex;
+  flex-direction: column;
+}
+
+.rfid-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  border-bottom-width: 1px;
+  border-bottom-style: solid;
+  border-bottom-color: #f1f5f9;
+}
+
+.rfid-row--dark {
+  border-bottom-color: #253532;
+}
+
+.rfid-row__info {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  margin-right: 10px;
+}
+
+.rfid-row__name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #14201e;
+  margin-bottom: 2px;
+}
+
+.rfid-row__price {
+  font-size: 12px;
+  color: #0f766e;
+}
+
+.rfid-row__ops {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.rfid-btn {
+  margin-right: 6px;
+}
+
+.picked-line {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 8px;
+}
+
+.picked-line__name {
+  font-size: 13px;
+  color: #14201e;
+}
+
+.picked-line__price {
+  font-size: 13px;
+  font-weight: 700;
+  color: #0f766e;
+}
+
+.text-main--dark {
+  color: #edf2f0;
+}
+
+.text-muted--dark {
+  color: #9caea9;
+}
+</style>

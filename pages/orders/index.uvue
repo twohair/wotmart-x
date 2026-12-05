@@ -1,0 +1,13 @@
+<template>
+  <AppShell :title="m.orders.navTitle" active-tab="orders">
+    <OrdersTabView />
+  </AppShell>
+</template>
+
+<script setup lang="ts">
+import AppShell from '@/components/AppShell.vue'
+import OrdersTabView from '@/components/tabs/OrdersTabView.vue'
+import { useI18n } from '@/locales'
+
+const { m } = useI18n()
+</script>

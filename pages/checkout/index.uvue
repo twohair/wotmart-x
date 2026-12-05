@@ -1,0 +1,564 @@
+<template>
+  <AppShell :title="m.checkout.navTitle" left-arrow>
+    <scroll-view direction="vertical" class="page-scroll">
+      <view class="page-body">
+        <view v-if="cartStore.items.length === 0" class="empty-box">
+          <wd-empty :tip="m.checkout.emptyCart">
+            <template #bottom>
+              <view class="empty-action">
+                <wd-button type="primary" :text="m.checkout.backToMenu" @click="goMenu" />
+              </view>
+            </template>
+          </wd-empty>
+        </view>
+
+        <template v-else>
+          <!-- 履约模式与预约时间 -->
+          <view class="section-card" :class="appStore.isDark ? 'card--dark' : ''">
+            <text class="section-card__title" :class="appStore.isDark ? 'text-main--dark' : ''">
+              {{ m.checkout.fulfillmentTitle }}
+            </text>
+            <wd-radio-group v-model="fulfillmentMode" type="button" direction="horizontal">
+              <wd-radio value="pickup_cabinet">{{ m.checkout.pickupCabinet }}</wd-radio>
+              <wd-radio value="dine_in">{{ m.checkout.dineIn }}</wd-radio>
+            </wd-radio-group>
+
+            <wd-cell-group border custom-class="cell-mt">
+              <wd-cell :title="m.checkout.storeLabel" :value="catalogStore.currentStore?.name || ''" />
+              <wd-cell :title="m.checkout.pickupTimeLabel" :value="pickupTimeLabel" is-link @click="showTimePicker = true" />
+            </wd-cell-group>
+          </view>
+
+          <!-- 商品清单 -->
+          <view class="section-card" :class="appStore.isDark ? 'card--dark' : ''">
+            <text class="section-card__title" :class="appStore.isDark ? 'text-main--dark' : ''">
+              {{ m.checkout.itemsTitle }}
+            </text>
+            <view v-for="item in cartStore.items" :key="item.lineKey" class="checkout-item">
+              <view class="checkout-item__left">
+                <text class="checkout-item__name" :class="appStore.isDark ? 'text-main--dark' : ''">{{ item.name }}</text>
+                <text class="checkout-item__spec" :class="appStore.isDark ? 'text-muted--dark' : ''">
+                  {{ item.specSummary }} × {{ item.quantity }}
+                </text>
+              </view>
+              <text class="checkout-item__price">{{ formatYuan(item.unitPriceCents * item.quantity) }}</text>
+            </view>
+          </view>
+
+          <!-- 优惠券与积分抵扣 -->
+          <view class="section-card" :class="appStore.isDark ? 'card--dark' : ''">
+            <wd-cell-group border>
+              <wd-cell
+                :title="m.checkout.couponLabel"
+                :value="selectedCouponLabel"
+                is-link
+                @click="showCouponPopup = true"
+              />
+              <wd-cell
+                :title="m.checkout.pointsTitle"
+                :label="`${m.checkout.pointsRulePrefix}${userStore.profile.points}${m.checkout.pointsRuleSuffix}`"
+                center
+              >
+                <view class="cell-switch-right">
+                  <wd-switch
+                    :model-value="usePoints"
+                    :disabled="userStore.profile.points < 100"
+                    @change="onUsePointsChange"
+                  />
+                </view>
+              </wd-cell>
+            </wd-cell-group>
+          </view>
+
+          <!-- 支付方式 -->
+          <view class="section-card" :class="appStore.isDark ? 'card--dark' : ''">
+            <text class="section-card__title" :class="appStore.isDark ? 'text-main--dark' : ''">
+              {{ m.checkout.paymentTitle }}
+            </text>
+            <wd-radio-group v-model="paymentMethod" direction="vertical">
+              <wd-radio value="wechat">{{ m.checkout.wechatPay }}</wd-radio>
+              <wd-radio value="alipay">{{ m.checkout.alipay }}</wd-radio>
+              <wd-radio value="balance">
+                {{ m.checkout.balancePay }} · {{ formatYuan(userStore.profile.balanceCents) }}
+              </wd-radio>
+            </wd-radio-group>
+          </view>
+
+          <!-- 金额汇总 -->
+          <view class="section-card" :class="appStore.isDark ? 'card--dark' : ''">
+            <view class="fee-row">
+              <text class="fee-row__label" :class="appStore.isDark ? 'text-muted--dark' : ''">{{ m.checkout.subtotal }}</text>
+              <text class="fee-row__val" :class="appStore.isDark ? 'text-main--dark' : ''">{{ formatYuan(pricing.subtotalCents) }}</text>
+            </view>
+            <view class="fee-row">
+              <text class="fee-row__label" :class="appStore.isDark ? 'text-muted--dark' : ''">{{ m.checkout.couponDiscount }}</text>
+              <text class="fee-row__discount">-{{ formatYuan(pricing.couponDiscountCents) }}</text>
+            </view>
+            <view class="fee-row">
+              <text class="fee-row__label" :class="appStore.isDark ? 'text-muted--dark' : ''">{{ m.checkout.pointsDiscount }}</text>
+              <text class="fee-row__discount">-{{ formatYuan(pricing.pointsDiscountCents) }}</text>
+            </view>
+          </view>
+        </template>
+      </view>
+    </scroll-view>
+
+    <!-- 吸底结算按钮 -->
+    <view v-if="cartStore.items.length > 0" class="checkout-bar" :class="appStore.isDark ? 'card--dark' : ''">
+      <view class="checkout-bar__left">
+        <text class="checkout-bar__label" :class="appStore.isDark ? 'text-muted--dark' : ''">{{ m.checkout.payableTotal }}</text>
+        <text class="checkout-bar__amount">{{ formatYuan(pricing.payableCents) }}</text>
+      </view>
+      <wd-button
+        type="primary"
+        :loading="submitting"
+        :text="m.checkout.submitPayBtn"
+        @click="handlePayClick"
+      />
+    </view>
+
+    <!-- 预约取餐时段选择器 -->
+    <wd-picker
+      v-model="timePickerValue"
+      v-model:visible="showTimePicker"
+      :columns="pickupTimeColumns"
+      :title="m.checkout.pickTimeTitle"
+      root-portal
+      @confirm="handleTimeConfirm"
+    />
+
+    <!-- 优惠券选择弹窗 -->
+    <wd-popup
+      v-model="showCouponPopup"
+      position="bottom"
+      root-portal
+      closable
+      custom-style="border-top-left-radius:16px;border-top-right-radius:16px;"
+    >
+      <view class="coupon-popup" :class="appStore.isDark ? 'card--dark' : ''">
+        <text class="section-card__title" :class="appStore.isDark ? 'text-main--dark' : ''">{{ m.checkout.pickCouponTitle }}</text>
+        <view
+          class="coupon-opt"
+          :class="selectedCouponId === null ? 'coupon-opt--active' : ''"
+          @click="pickCoupon(null)"
+        >
+          <text class="coupon-opt__name" :class="appStore.isDark ? 'text-main--dark' : ''">{{ m.checkout.noCouponBtn }}</text>
+        </view>
+        <view
+          v-for="cp in userStore.availableCoupons"
+          :key="cp.id"
+          class="coupon-opt"
+          :class="selectedCouponId === cp.id ? 'coupon-opt--active' : ''"
+          @click="pickCoupon(cp)"
+        >
+          <view class="coupon-opt__info">
+            <text class="coupon-opt__name" :class="appStore.isDark ? 'text-main--dark' : ''">{{ cp.title }}</text>
+            <text class="coupon-opt__desc">
+              {{ isCouponApplicable(cp, cartStore.items) ? `-${formatYuan(cp.discountCents)}` : '-' }}
+            </text>
+          </view>
+          <wd-tag :type="isCouponApplicable(cp, cartStore.items) ? 'success' : 'default'" variant="light">
+            {{ isCouponApplicable(cp, cartStore.items) ? 'OK' : 'N/A' }}
+          </wd-tag>
+        </view>
+      </view>
+    </wd-popup>
+
+    <!-- 余额支付安全密码弹层 + 虚拟数字键盘 -->
+    <wd-popup
+      v-model="showPasswordPopup"
+      position="bottom"
+      root-portal
+      closable
+      custom-style="border-top-left-radius:16px;border-top-right-radius:16px;"
+    >
+      <view class="pwd-box" :class="appStore.isDark ? 'card--dark' : ''">
+        <text class="pwd-box__title" :class="appStore.isDark ? 'text-main--dark' : ''">{{ m.checkout.pwdTitle }}</text>
+        <text class="pwd-box__hint">{{ m.checkout.pwdHint }}</text>
+        <wd-password-input
+          :model-value="payPassword"
+          :length="6"
+          :error-info="payPasswordError"
+          focused
+        />
+      </view>
+    </wd-popup>
+
+    <wd-keyboard
+      v-model="payPassword"
+      v-model:visible="showKeyboard"
+      :maxlength="6"
+      :title="m.checkout.keyboardTitle"
+      @update:model-value="onPasswordInput"
+      @close="showPasswordPopup = false"
+    />
+
+    <wd-toast />
+  </AppShell>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useToast, type PickerConfirmPayload } from '@wot-ui/x'
+import AppShell from '@/components/AppShell.vue'
+import { useI18n } from '@/locales'
+import { calculateOrderPricing, isCouponApplicable } from '@/services/retail-api'
+import { useAppStore } from '@/stores/app'
+import { useCartStore } from '@/stores/cart'
+import { useOrderStore } from '@/stores/order'
+import { useStoreCatalogStore } from '@/stores/store'
+import { useUserStore } from '@/stores/user'
+import type { CouponItem, FulfillmentMode, PaymentMethod } from '@/types/retail'
+import { formatYuan } from '@/utils/format'
+
+const appStore = useAppStore()
+const cartStore = useCartStore()
+const catalogStore = useStoreCatalogStore()
+const userStore = useUserStore()
+const orderStore = useOrderStore()
+const { m } = useI18n()
+const toast = useToast()
+
+const fulfillmentMode = ref<FulfillmentMode>('pickup_cabinet')
+const paymentMethod = ref<PaymentMethod>('wechat')
+const usePoints = ref<boolean>(false)
+const selectedCouponId = ref<string | null>(null)
+const submitting = ref<boolean>(false)
+
+const showTimePicker = ref<boolean>(false)
+const timePickerValue = ref<string[]>(['now'])
+const pickupTimeLabel = ref<string>('ASAP · ~5 min')
+const pickupTimeColumns = [
+  [
+    { label: '立即制作 · 约 5 分钟入柜 / ASAP', value: 'now' },
+    { label: '15 分钟后预约取餐 / +15m', value: '15m' },
+    { label: '30 分钟后预约取餐 / +30m', value: '30m' },
+  ],
+]
+
+const showCouponPopup = ref<boolean>(false)
+const showPasswordPopup = ref<boolean>(false)
+const showKeyboard = ref<boolean>(false)
+const payPassword = ref<string>('')
+const payPasswordError = ref<string>('')
+
+const selectedCoupon = computed<CouponItem | null>(() => {
+  if (!selectedCouponId.value) return null
+  return userStore.availableCoupons.find((c) => c.id === selectedCouponId.value) ?? null
+})
+
+const selectedCouponLabel = computed<string>(() => {
+  if (selectedCoupon.value && isCouponApplicable(selectedCoupon.value, cartStore.items)) {
+    return `- ${formatYuan(selectedCoupon.value.discountCents)}`
+  }
+  const availableCount = userStore.availableCoupons.filter((c) => isCouponApplicable(c, cartStore.items)).length
+  return availableCount > 0 ? `${availableCount} ${m.value.checkout.couponsAvailableSuffix}` : m.value.checkout.noCouponAvailable
+})
+
+const pricing = computed(() => {
+  return calculateOrderPricing({
+    items: cartStore.items,
+    coupon: selectedCoupon.value,
+    usePoints: usePoints.value,
+    availablePoints: userStore.profile.points,
+  })
+})
+
+function onUsePointsChange(payload: { value: boolean | string | number }): void {
+  usePoints.value = Boolean(payload.value)
+}
+
+function handleTimeConfirm(payload: PickerConfirmPayload): void {
+  const first = payload.selectedItems[0]
+  if (first && typeof first.label === 'string') {
+    pickupTimeLabel.value = first.label
+  }
+}
+
+function pickCoupon(coupon: CouponItem | null): void {
+  if (coupon && !isCouponApplicable(coupon, cartStore.items)) {
+    toast.warning(m.value.checkout.noCouponAvailable)
+    return
+  }
+  selectedCouponId.value = coupon ? coupon.id : null
+  showCouponPopup.value = false
+}
+
+function handlePayClick(): void {
+  if (submitting.value || cartStore.items.length === 0) return
+  if (paymentMethod.value === 'balance') {
+    if (userStore.profile.balanceCents < pricing.value.payableCents) {
+      toast.warning('Insufficient balance')
+      return
+    }
+    payPassword.value = ''
+    payPasswordError.value = ''
+    showPasswordPopup.value = true
+    showKeyboard.value = true
+    return
+  }
+  void executeOrderSubmit()
+}
+
+function onPasswordInput(val: string): void {
+  payPasswordError.value = ''
+  if (val.length === 6) {
+    if (val !== '123456') {
+      payPasswordError.value = m.value.checkout.pwdHint
+      payPassword.value = ''
+      return
+    }
+    showKeyboard.value = false
+    showPasswordPopup.value = false
+    void executeOrderSubmit()
+  }
+}
+
+async function executeOrderSubmit(): Promise<void> {
+  if (submitting.value) return
+  submitting.value = true
+  try {
+    const order = await orderStore.placeOrder({
+      storeId: catalogStore.currentStoreId,
+      storeName: catalogStore.currentStore?.name || '无人驿站 24H',
+      fulfillmentMode: fulfillmentMode.value,
+      paymentMethod: paymentMethod.value,
+      pickupTimeLabel: pickupTimeLabel.value,
+      couponId: selectedCoupon.value?.id ?? null,
+      usePoints: usePoints.value,
+      items: cartStore.items,
+    })
+    cartStore.clearCart()
+    toast.success('Order placed')
+    uni.redirectTo({ url: `/pages/pickup/index?orderId=${order.id}` })
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : 'Order failed')
+  } finally {
+    submitting.value = false
+  }
+}
+
+function goMenu(): void {
+  appStore.setActiveTab('menu')
+  uni.reLaunch({ url: '/pages/index/index' })
+}
+
+onMounted(async () => {
+  await Promise.all([catalogStore.loadCatalog(), userStore.loadUserState()])
+  const best = userStore.availableCoupons
+    .filter((c) => isCouponApplicable(c, cartStore.items))
+    .sort((a, b) => b.discountCents - a.discountCents)[0]
+  if (best) {
+    selectedCouponId.value = best.id
+  }
+})
+</script>
+
+<style lang="scss" scoped>
+.page-scroll {
+  flex: 1;
+  height: 0;
+}
+
+.page-body {
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+}
+
+.empty-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 40px 16px;
+}
+
+.empty-action {
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  margin-top: 12px;
+}
+
+.cell-switch-right {
+  display: flex;
+  flex-direction: row;
+  justify-content: flex-end;
+  width: 100%;
+}
+
+.section-card {
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+  border-radius: 14px;
+  background-color: #ffffff;
+  margin-bottom: 12px;
+}
+
+.card--dark {
+  background-color: #16201e;
+}
+
+.section-card__title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #14201e;
+  margin-bottom: 10px;
+}
+
+.cell-mt {
+  margin-top: 10px;
+}
+
+.checkout-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.checkout-item__left {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  margin-right: 10px;
+}
+
+.checkout-item__name {
+  font-size: 14px;
+  font-weight: 600;
+  color: #14201e;
+}
+
+.checkout-item__spec {
+  font-size: 12px;
+  color: #5c6f6b;
+}
+
+.checkout-item__price {
+  font-size: 14px;
+  font-weight: 700;
+  color: #0f766e;
+}
+
+.fee-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.fee-row__label {
+  font-size: 13px;
+  color: #5c6f6b;
+}
+
+.fee-row__val {
+  font-size: 13px;
+  font-weight: 600;
+  color: #14201e;
+}
+
+.fee-row__discount {
+  font-size: 13px;
+  font-weight: 600;
+  color: #d97706;
+}
+
+.checkout-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  background-color: #ffffff;
+  border-top-width: 1px;
+  border-top-style: solid;
+  border-top-color: #e2e8f0;
+}
+
+.checkout-bar__left {
+  display: flex;
+  flex-direction: column;
+}
+
+.checkout-bar__label {
+  font-size: 11px;
+  color: #5c6f6b;
+}
+
+.checkout-bar__amount {
+  font-size: 18px;
+  font-weight: 700;
+  color: #0f766e;
+}
+
+.coupon-popup,
+.pwd-box {
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  background-color: #ffffff;
+}
+
+.coupon-opt {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px;
+  border-radius: 10px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #e2e8f0;
+  margin-bottom: 8px;
+}
+
+.coupon-opt--active {
+  border-color: #0f766e;
+  background-color: #f0fdfa;
+}
+
+.coupon-opt__info {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  margin-right: 8px;
+}
+
+.coupon-opt__name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #14201e;
+}
+
+.coupon-opt__desc {
+  font-size: 11px;
+  color: #0f766e;
+}
+
+.pwd-box__title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #14201e;
+  margin-bottom: 4px;
+}
+
+.pwd-box__hint {
+  font-size: 12px;
+  color: #d97706;
+  margin-bottom: 12px;
+}
+
+.text-main--dark {
+  color: #edf2f0;
+}
+
+.text-muted--dark {
+  color: #9caea9;
+}
+</style>

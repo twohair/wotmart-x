@@ -1,0 +1,384 @@
+<template>
+  <AppShell :title="m.detail.navTitle" left-arrow>
+    <scroll-view direction="vertical" class="page-scroll">
+      <view class="page-body">
+        <view v-if="!order" class="empty-box">
+          <wd-empty :tip="m.detail.notFound" />
+        </view>
+
+        <template v-else>
+          <!-- 状态总览 -->
+          <view class="detail-card" :class="appStore.isDark ? 'card--dark' : ''">
+            <view class="detail-card__head">
+              <text class="detail-card__title" :class="appStore.isDark ? 'text-main--dark' : ''">
+                {{ getOrderStatusLabel(order.status, locale) }}
+              </text>
+              <wd-tag type="primary" variant="light">{{ order.pickupCode }}</wd-tag>
+            </view>
+            <text class="detail-card__sub" :class="appStore.isDark ? 'text-muted--dark' : ''">
+              {{ m.detail.orderNoPrefix }}{{ order.id }} · {{ order.storeName }}
+            </text>
+            <text class="detail-card__sub" :class="appStore.isDark ? 'text-muted--dark' : ''">
+              {{ m.detail.fulfillmentPrefix }}{{ getFulfillmentLabel(order.fulfillmentMode, locale) }}（{{ order.lockerCode }}）
+            </text>
+          </view>
+
+          <!-- 商品与费用明细 -->
+          <view class="detail-card" :class="appStore.isDark ? 'card--dark' : ''">
+            <text class="detail-card__title" :class="appStore.isDark ? 'text-main--dark' : ''">
+              {{ m.detail.itemsAndFeeTitle }}
+            </text>
+            <view v-for="(line, idx) in order.items" :key="`${order.id}-${idx}`" class="line-row">
+              <text class="line-row__name" :class="appStore.isDark ? 'text-main--dark' : ''">
+                {{ line.name }}（{{ line.specSummary }}）× {{ line.quantity }}
+              </text>
+              <text class="line-row__val">{{ formatYuan(line.unitPriceCents * line.quantity) }}</text>
+            </view>
+
+            <wd-divider />
+
+            <view class="line-row">
+              <text class="line-row__name" :class="appStore.isDark ? 'text-muted--dark' : ''">{{ m.detail.discountLabel }}</text>
+              <text class="line-row__discount">
+                -{{ formatYuan(order.couponDiscountCents + order.pointsDiscountCents) }}
+              </text>
+            </view>
+            <view class="line-row">
+              <text class="line-row__name" :class="appStore.isDark ? 'text-main--dark' : ''">{{ m.detail.payableLabel }}</text>
+              <text class="line-row__pay">{{ formatYuan(order.payableCents) }}</text>
+            </view>
+          </view>
+
+          <!-- 履约状态时间线 -->
+          <view class="detail-card" :class="appStore.isDark ? 'card--dark' : ''">
+            <text class="detail-card__title" :class="appStore.isDark ? 'text-main--dark' : ''">
+              {{ m.detail.timelineTitle }}
+            </text>
+            <view v-for="(step, idx) in order.timeline" :key="idx" class="timeline-row">
+              <text class="timeline-row__time">{{ step.timeText }}</text>
+              <text class="timeline-row__label" :class="appStore.isDark ? 'text-main--dark' : ''">{{ step.label }}</text>
+            </view>
+          </view>
+
+          <!-- 售后记录展示 -->
+          <view v-if="order.refundRecord" class="detail-card" :class="appStore.isDark ? 'card--dark' : ''">
+            <text class="detail-card__title" :class="appStore.isDark ? 'text-main--dark' : ''">
+              {{ m.detail.refundRecordTitle }}
+            </text>
+            <text class="detail-card__sub" :class="appStore.isDark ? 'text-muted--dark' : ''">
+              {{ m.detail.refundReasonPrefix }}{{ order.refundRecord.reason }} · {{ m.detail.refundedPrefix }}{{ formatYuan(order.refundRecord.refundAmountCents) }}
+            </text>
+            <text class="detail-card__sub" :class="appStore.isDark ? 'text-muted--dark' : ''">
+              {{ m.detail.refundDetailPrefix }}{{ order.refundRecord.detail }}
+            </text>
+          </view>
+
+          <!-- 订单操作按钮 -->
+          <view class="ops-row">
+            <wd-button
+              v-if="order.status === 'preparing'"
+              type="warning"
+              variant="plain"
+              block
+              :text="m.detail.cancelBtn"
+              custom-class="ops-btn"
+              @click="handleCancelOrder"
+            />
+            <wd-button
+              v-if="order.status === 'ready_pickup' || order.status === 'completed'"
+              type="danger"
+              variant="plain"
+              block
+              :text="m.detail.refundBtn"
+              @click="showRefundPopup = true"
+            />
+          </view>
+        </template>
+      </view>
+    </scroll-view>
+
+    <!-- 售后申诉表单弹窗 -->
+    <wd-popup
+      v-model="showRefundPopup"
+      position="bottom"
+      root-portal
+      closable
+      custom-style="border-top-left-radius:16px;border-top-right-radius:16px;"
+    >
+      <view class="refund-popup" :class="appStore.isDark ? 'card--dark' : ''">
+        <text class="detail-card__title" :class="appStore.isDark ? 'text-main--dark' : ''">{{ m.detail.refundPopupTitle }}</text>
+        <wd-form ref="refundFormRef" :model="refundModel" :schema="refundSchema">
+          <wd-form-item :label="m.detail.reasonLabel" prop="reason">
+            <wd-radio-group v-model="refundModel.reason" direction="vertical">
+              <wd-radio value="饮品洒漏或包装破损">饮品洒漏或包装破损 / Spill or Damage</wd-radio>
+              <wd-radio value="货柜漏出货/数量不符">货柜漏出货/数量不符 / Quantity Mismatch</wd-radio>
+              <wd-radio value="口感或鲜度异常">口感或鲜度异常 / Quality Issue</wd-radio>
+            </wd-radio-group>
+          </wd-form-item>
+
+          <wd-form-item :label="m.detail.detailLabel" prop="detail">
+            <wd-textarea
+              v-model="refundModel.detail"
+              :placeholder="m.detail.detailPlaceholder"
+              :maxlength="120"
+            />
+          </wd-form-item>
+        </wd-form>
+
+        <wd-button
+          type="primary"
+          block
+          :loading="refunding"
+          :text="m.detail.submitRefundBtn"
+          custom-class="refund-submit"
+          @click="handleSubmitRefund"
+        />
+      </view>
+    </wd-popup>
+
+    <wd-toast />
+    <wd-dialog />
+  </AppShell>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useDialog, useToast, type FormInstance, type FormSchema, type FormSchemaIssue } from '@wot-ui/x'
+import AppShell from '@/components/AppShell.vue'
+import { useI18n } from '@/locales'
+import { useAppStore } from '@/stores/app'
+import { useOrderStore } from '@/stores/order'
+import type { OrderRecord } from '@/types/retail'
+import { formatYuan, getFulfillmentLabel, getOrderStatusLabel } from '@/utils/format'
+
+const appStore = useAppStore()
+const orderStore = useOrderStore()
+const { m, locale } = useI18n()
+const toast = useToast()
+const dialog = useDialog()
+
+const targetOrderId = ref<string>('')
+const showRefundPopup = ref<boolean>(false)
+const refunding = ref<boolean>(false)
+const refundFormRef = ref<FormInstance | null>(null)
+
+const refundModel = reactive<{ reason: string; detail: string }>({
+  reason: '饮品洒漏或包装破损',
+  detail: '',
+})
+
+const refundSchema: FormSchema = {
+  validate(model: Record<string, unknown>): FormSchemaIssue[] {
+    const issues: FormSchemaIssue[] = []
+    const reason = typeof model.reason === 'string' ? model.reason.trim() : ''
+    const detail = typeof model.detail === 'string' ? model.detail.trim() : ''
+    if (!reason) {
+      issues.push({ path: ['reason'], message: 'Select reason' })
+    }
+    if (detail.length < 4) {
+      issues.push({ path: ['detail'], message: 'Min 4 characters' })
+    }
+    return issues
+  },
+}
+
+const order = computed<OrderRecord | null>(() => {
+  if (targetOrderId.value) {
+    return orderStore.getOrderById(targetOrderId.value) ?? orderStore.activeOrder
+  }
+  return orderStore.activeOrder
+})
+
+function handleCancelOrder(): void {
+  if (!order.value) return
+  const current = order.value
+  void dialog
+    .confirm({
+      title: m.value.detail.cancelBtn,
+      msg: locale.value === 'en-US'
+        ? 'Cancel order and restore stock, coupon, points, and balance?'
+        : '取消后库存、优惠券、积分与钱包余额将立即原路退回。',
+    })
+    .then(async () => {
+      try {
+        await orderStore.cancelOrder(current.id)
+        toast.success(locale.value === 'en-US' ? 'Order cancelled' : '已取消订单并退还资产')
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Cancel failed')
+      }
+    })
+    .catch(() => {})
+}
+
+async function handleSubmitRefund(): Promise<void> {
+  if (!order.value || refunding.value) return
+  if (refundFormRef.value) {
+    const validResult = await refundFormRef.value.validate()
+    if (!validResult.valid) {
+      toast.warning(validResult.errors[0]?.message || 'Validation failed')
+      return
+    }
+  }
+  refunding.value = true
+  try {
+    await orderStore.requestRefund({
+      orderId: order.value.id,
+      reason: refundModel.reason,
+      detail: refundModel.detail.trim(),
+    })
+    showRefundPopup.value = false
+    toast.success(locale.value === 'en-US' ? 'Refund credited to wallet' : '极速退款已到账会员钱包')
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : 'Refund failed')
+  } finally {
+    refunding.value = false
+  }
+}
+
+onLoad((query) => {
+  if (query?.orderId) {
+    targetOrderId.value = query.orderId
+    orderStore.setActiveOrderId(query.orderId)
+  }
+})
+
+onMounted(() => {
+  void orderStore.loadOrders()
+})
+</script>
+
+<style lang="scss" scoped>
+.page-scroll {
+  flex: 1;
+  height: 0;
+}
+
+.page-body {
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+}
+
+.empty-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 40px 16px;
+}
+
+.detail-card {
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+  border-radius: 14px;
+  background-color: #ffffff;
+  margin-bottom: 12px;
+}
+
+.card--dark {
+  background-color: #16201e;
+}
+
+.detail-card__head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.detail-card__title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #14201e;
+  margin-bottom: 6px;
+}
+
+.detail-card__sub {
+  font-size: 12px;
+  color: #5c6f6b;
+  margin-bottom: 3px;
+}
+
+.line-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.line-row__name {
+  font-size: 13px;
+  color: #14201e;
+  flex: 1;
+  margin-right: 8px;
+}
+
+.line-row__val {
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f766e;
+}
+
+.line-row__discount {
+  font-size: 13px;
+  font-weight: 600;
+  color: #d97706;
+}
+
+.line-row__pay {
+  font-size: 16px;
+  font-weight: 700;
+  color: #0f766e;
+}
+
+.timeline-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.timeline-row__time {
+  font-size: 12px;
+  color: #0f766e;
+  width: 68px;
+}
+
+.timeline-row__label {
+  font-size: 13px;
+  color: #14201e;
+  flex: 1;
+}
+
+.ops-row {
+  display: flex;
+  flex-direction: column;
+}
+
+.ops-btn {
+  margin-bottom: 8px;
+}
+
+.refund-popup {
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  background-color: #ffffff;
+}
+
+.refund-submit {
+  margin-top: 12px;
+}
+
+.text-main--dark {
+  color: #edf2f0;
+}
+
+.text-muted--dark {
+  color: #9caea9;
+}
+</style>

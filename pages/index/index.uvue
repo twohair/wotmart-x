@@ -1,0 +1,61 @@
+<template>
+  <AppShell :title="navTitle" :active-tab="appStore.activeTab" in-place-tabs>
+    <view class="tab-stage">
+      <HomeTabView v-if="visitedTabs.index" v-show="appStore.activeTab === 'index'" />
+      <MenuTabView v-if="visitedTabs.menu" v-show="appStore.activeTab === 'menu'" />
+      <OrdersTabView v-if="appStore.activeTab === 'orders'" />
+      <MineTabView v-if="visitedTabs.mine" v-show="appStore.activeTab === 'mine'" />
+    </view>
+  </AppShell>
+</template>
+
+<script setup lang="ts">
+import { computed, reactive, watch } from 'vue'
+import AppShell from '@/components/AppShell.vue'
+import HomeTabView from '@/components/tabs/HomeTabView.vue'
+import MenuTabView from '@/components/tabs/MenuTabView.vue'
+import MineTabView from '@/components/tabs/MineTabView.vue'
+import OrdersTabView from '@/components/tabs/OrdersTabView.vue'
+import { useI18n } from '@/locales'
+import { useAppStore, type RetailTab } from '@/stores/app'
+
+const appStore = useAppStore()
+const { m } = useI18n()
+
+const visitedTabs = reactive<Record<RetailTab, boolean>>({
+  index: true,
+  menu: false,
+  orders: false,
+  mine: false,
+})
+
+watch(
+  () => appStore.activeTab,
+  (tab) => {
+    visitedTabs[tab] = true
+  },
+  { immediate: true },
+)
+
+const navTitle = computed<string>(() => {
+  switch (appStore.activeTab) {
+    case 'menu':
+      return m.value.menu.navTitle
+    case 'orders':
+      return m.value.orders.navTitle
+    case 'mine':
+      return m.value.mine.navTitle
+    default:
+      return m.value.home.navTitle
+  }
+})
+</script>
+
+<style lang="scss" scoped>
+.tab-stage {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  height: 0;
+}
+</style>
